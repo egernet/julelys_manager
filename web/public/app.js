@@ -48,6 +48,37 @@ async function refreshStatus() {
   }
 }
 
+/** WiFi signal at the board: bars from RSSI (dBm), details in the tooltip. */
+async function refreshSignal() {
+  const box = $("signal");
+  try {
+    const b = await api("/api/board");
+    if (!b.online) {
+      box.dataset.level = "0";
+      $("signalText").textContent = "Signal ukendt";
+      box.title = b.error || "Boardet svarer ikke";
+      return;
+    }
+    const rssi = Number(b.rssi);
+    const level = rssi === 0 ? 0 : rssi >= -60 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1;
+    const word = ["Ikke forbundet", "Dårligt", "Svagt", "Godt", "Rigtig godt"][level];
+    box.dataset.level = String(level);
+    $("signalText").textContent = rssi === 0 ? word : `${word} (${rssi} dBm)`;
+    box.title = `Boardet ${b.host}, kanal ${b.channel}, firmware ${b.version || "?"}\n` +
+      `${b.fps} fps, tabt sidste 5 s: ${b.stale} for sene, ${b.partial} ufuldstændige\n` +
+      `Heap ${Math.round(b.heap / 1024)} KB, oppe i ${formatUptime(b.uptime)}`;
+  } catch (err) {
+    box.dataset.level = "0";
+    $("signalText").textContent = "Signal ukendt";
+    box.title = err.message;
+  }
+}
+
+function formatUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d} d ${h} t` : h ? `${h} t ${m} min` : `${m} min`;
+}
+
 async function refreshSequences() {
   try {
     const { sequences } = await api("/api/sequences");
@@ -553,3 +584,5 @@ refreshStatus();
 refreshSequences();
 loadPlaylists();
 setInterval(refreshStatus, 15000);
+refreshSignal();
+setInterval(refreshSignal, 5000);

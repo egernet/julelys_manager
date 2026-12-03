@@ -65,6 +65,17 @@
   header h1 { font-size: 18px; margin: 0; }
   .now { color: var(--muted); font-size: 13px; flex: 1; min-width: 200px; }
   .now b { color: var(--text); font-weight: 500; }
+  .signal { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .signal .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+  .signal .bars i { width: 4px; background: var(--line); border-radius: 1px; }
+  .signal .bars i:nth-child(1) { height: 25%; }
+  .signal .bars i:nth-child(2) { height: 50%; }
+  .signal .bars i:nth-child(3) { height: 75%; }
+  .signal .bars i:nth-child(4) { height: 100%; }
+  .signal[data-level="1"] .bars i:nth-child(-n+1) { background: var(--accent); }
+  .signal[data-level="2"] .bars i:nth-child(-n+2) { background: var(--accent-2); }
+  .signal[data-level="3"] .bars i:nth-child(-n+3) { background: var(--green); }
+  .signal[data-level="4"] .bars i:nth-child(-n+4) { background: var(--green); }
   header .tools { display: flex; gap: 8px; align-items: center; }
   header select { width: auto; max-width: 220px; padding: 6px 8px; }
 
@@ -142,6 +153,10 @@
   <header>
     <h1>🎄 Julelys</h1>
     <div class="now" id="now">Henter status…</div>
+    <div class="signal" id="signal" title="WiFi-signal ved boardet">
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span id="signalText">Signal…</span>
+    </div>
     <div class="tools">
       <select id="open" aria-label="Åbn en sekvens">
         <option value="">Åbn sekvens…</option>

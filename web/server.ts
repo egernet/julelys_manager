@@ -6,6 +6,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
+import { createSocket } from "node:dgram";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join, extname, normalize } from "node:path";
 import { homedir } from "node:os";
@@ -15,8 +16,51 @@ const PORT = Number(process.env.JULELYS_WEB_PORT ?? 8080);
 const SOCKET = process.env.JULELYS_SOCKET ?? "/tmp/julelys.sock";
 const MODEL = process.env.JULELYS_MODEL ?? "claude-sonnet-5-5";
 const PUBLIC_DIR = join(import.meta.dirname, "public");
+// The board's address: JULELYS_BOARD_HOST, else the --host the manager service streams to.
+const BOARD_PORT = 2412;
 // Claude sessions are stored per working directory, so keep them out of the way.
 const SESSION_DIR = join(homedir(), "Julelys", "web-sessions");
+
+// ------------------------------------------------------------------ board ---
+
+let boardHost: string | undefined = process.env.JULELYS_BOARD_HOST;
+
+async function findBoardHost(): Promise<string | undefined> {
+  if (boardHost) return boardHost;
+  try {
+    const unit = await readFile("/etc/systemd/system/julelys.service", "utf8");
+    boardHost = /--host\s+(\S+)/.exec(unit)?.[1];
+  } catch { /* not on the VM */ }
+  return boardHost;
+}
+
+/**
+ * Asks the board for its status ("JLST" on the stream port; the firmware
+ * answers with a line of JSON). Firmware without the request never answers,
+ * so a timeout says "no status", not that the board is gone.
+ */
+async function boardStatus(): Promise<Json> {
+  const host = await findBoardHost();
+  if (!host) return { online: false, error: "Boardets adresse er ukendt (JULELYS_BOARD_HOST)" };
+  return new Promise((resolve) => {
+    const sock = createSocket("udp4");
+    const done = (result: Json) => {
+      clearTimeout(timer);
+      sock.close();
+      resolve({ host, ...result });
+    };
+    const timer = setTimeout(() => done({ online: false, error: "Boardet svarer ikke på statusforespørgsel" }), 1500);
+    sock.on("message", (msg) => {
+      try {
+        done({ online: true, ...JSON.parse(msg.toString("utf8")) });
+      } catch {
+        done({ online: false, error: "Ugyldigt svar fra boardet" });
+      }
+    });
+    sock.on("error", (err) => done({ online: false, error: err.message }));
+    sock.send(Buffer.from("JLST"), BOARD_PORT, host);
+  });
+}
 
 // ---------------------------------------------------------------- manager ---
 
@@ -383,6 +427,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
       return sendJson(res, 200, await manager({ cmd: "getStatus" }));
+    }
+    if (req.method === "GET" && url.pathname === "/api/board") {
+      return sendJson(res, 200, await boardStatus());
     }
     if (req.method === "GET" && url.pathname === "/api/sequences") {
       return sendJson(res, 200, await manager({ cmd: "getSequences" }));
