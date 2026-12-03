@@ -215,8 +215,10 @@ async function freeName(wanted: string): Promise<string> {
 /**
  * Saves a sequence on the manager and starts it, alone or added to the
  * rotation. A sequence that already exists is never overwritten: the new one
- * gets the next free name ("Nordlys (2)"). Only `replace: true` updates an
- * existing custom sequence.
+ * gets the next free name ("Nordlys (2)"). `replace: true` (the browser sends
+ * it for the sequence it opened or saved itself) updates an existing custom
+ * sequence, and sending the same code again under its name makes no copy.
+ * `saveAs: true` always makes a new sequence.
  */
 async function deploy(body: Json): Promise<Json> {
   const wanted = String(body.name ?? "").trim();
@@ -226,12 +228,17 @@ async function deploy(body: Json): Promise<Json> {
   if (!wanted || !code) throw new Error("Navn og kode mangler");
 
   let name = wanted;
+  let updated = false;
   const existing = await manager({ cmd: "getSequenceCode", sequenceName: wanted });
-  if (body.replace === true && existing.isCustom === true) {
-    const updated = await manager({
+  if (body.saveAs !== true && existing.isCustom === true && existing.jsCode === code) {
+    // Unchanged (sent twice, or reopened and sent): run it, no copy.
+    updated = true;
+  } else if (body.replace === true && existing.isCustom === true) {
+    const result = await manager({
       cmd: "updateSequence", sequenceName: name, sequenceDescription: description, jsCode: code,
     });
-    if (updated.status === "error") throw new Error(String(updated.error));
+    if (result.status === "error") throw new Error(String(result.error));
+    updated = true;
   } else {
     // getSequenceCode says isCustom false both for built-ins and for unknown names,
     // so freeName looks in the list: a built-in name also gets a number.
@@ -242,7 +249,7 @@ async function deploy(body: Json): Promise<Json> {
     if (created.status !== "created") throw new Error(String(created.error ?? "Kunne ikke gemme"));
   }
 
-  if (mode === "save") return { ok: true, name, renamed: name !== wanted };
+  if (mode === "save") return { ok: true, name, renamed: name !== wanted, updated };
   let names = [name];
   if (mode === "add") {
     // Adding while the tree is off continues the rotation from before "Sluk".

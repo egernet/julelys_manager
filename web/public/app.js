@@ -12,6 +12,9 @@ const state = {
   // next chat message has to include it.
   codeChanged: false,
   autoName: true,
+  // The custom sequence this editor saved or opened. Sending again under that
+  // name updates it; any other taken name still gets a number.
+  savedName: null,
   busy: false,
   isOff: false,
   sequences: [],
@@ -99,6 +102,7 @@ $("open").addEventListener("change", async (e) => {
     setCode(seq.jsCode, { fromChat: false });
     // Built-ins cannot be overwritten, so suggest a name for the copy.
     $("name").value = seq.isCustom ? seq.name : `${seq.name} (min version)`;
+    state.savedName = seq.isCustom ? seq.name : null;
     $("description").value = seq.description || "";
     state.autoName = false;
     addMessage("assistant", seq.isCustom
@@ -258,6 +262,8 @@ function setCode(code, { fromChat }) {
   state.code = code;
   $("code").value = code;
   if (!fromChat) state.codeChanged = true;
+  $("save").disabled = false;
+  $("saveAs").disabled = false;
   $("deployOnly").disabled = false;
   $("deployAdd").disabled = false;
   $("deployPlaylist").disabled = false;
@@ -403,7 +409,12 @@ requestAnimationFrame(draw);
 
 // ------------------------------------------------------------------ deploy ---
 
-async function deploy(mode, playlist) {
+/**
+ * mode "save" only saves, "only" saves and runs it alone, "add" saves and adds
+ * it to the rotation. saveAs always makes a new sequence and leaves the one
+ * that is open untouched.
+ */
+async function deploy(mode, playlist, { saveAs = false } = {}) {
   const name = $("name").value.trim();
   if (!name) {
     $("deployNote").textContent = "Giv sekvensen et navn først.";
@@ -411,17 +422,21 @@ async function deploy(mode, playlist) {
     return;
   }
 
-  $("deployOnly").disabled = $("deployAdd").disabled = $("deployPlaylist").disabled = true;
+  $("save").disabled = $("saveAs").disabled = $("deployOnly").disabled = $("deployAdd").disabled = $("deployPlaylist").disabled = true;
   $("deployNote").textContent = mode === "save" ? "Gemmer…" : "Sender til træet…";
   try {
-    // The server never overwrites: a taken name becomes "Navn (2)".
+    // The sequence this editor owns is updated in place; any other taken name
+    // becomes "Navn (2)", so nothing else is overwritten.
     const result = await api("/api/deploy", {
       name,
       description: $("description").value.trim(),
       code: state.code,
       mode,
+      replace: !saveAs && name === state.savedName,
+      saveAs,
     });
     const saved = result.name;
+    state.savedName = saved;
     const renamed = result.renamed ? ` Navnet var taget, så den er gemt som “${saved}”; den gamle er urørt.` : "";
     if (playlist) {
       const lists = await loadPlaylists();
@@ -429,6 +444,8 @@ async function deploy(mode, playlist) {
       await api("/api/playlists", { name: playlist, sequences: [...(target?.sequences ?? []), saved] });
       await loadPlaylists();
       $("deployNote").textContent = `“${saved}” er gemt i playlisten “${playlist}”.${renamed}`;
+    } else if (mode === "save") {
+      $("deployNote").textContent = (result.updated ? `“${saved}” er gemt.` : `“${saved}” er gemt som ny sekvens.`) + renamed;
     } else {
       $("deployNote").textContent = (mode === "add"
         ? `“${saved}” er med i rotationen (${result.active.length} sekvenser).`
@@ -440,10 +457,18 @@ async function deploy(mode, playlist) {
   } catch (err) {
     $("deployNote").textContent = `Kunne ikke gemme: ${err.message}`;
   } finally {
-    $("deployOnly").disabled = $("deployAdd").disabled = $("deployPlaylist").disabled = !state.code;
+    $("save").disabled = $("saveAs").disabled = $("deployOnly").disabled = $("deployAdd").disabled = $("deployPlaylist").disabled = !state.code;
   }
 }
 
+$("save").addEventListener("click", () => deploy("save"));
+$("saveAs").addEventListener("click", () => {
+  const wanted = (prompt("Gem som ny sekvens med navnet", $("name").value.trim()) || "").trim();
+  if (!wanted) return;
+  $("name").value = wanted;
+  state.autoName = false;
+  deploy("save", undefined, { saveAs: true });
+});
 $("deployOnly").addEventListener("click", () => deploy("only"));
 $("deployAdd").addEventListener("click", () => deploy("add"));
 $("deployPlaylist").addEventListener("change", async (e) => {
