@@ -46,6 +46,20 @@ final class JSSequence: SequenceType {
         let context = JSContext()
         self.ctx = context
 
+        // Without a handler SwiftJS keeps the last exception in `context.exception`,
+        // a JSObject that holds the context strongly: a retain cycle that leaks the
+        // whole JS VM (~2 MB) every time a script throws - and stopping a script
+        // throws, so a rotation leaked one per slot until the VM ran out of memory.
+        // The handler gets the exception without storing it. It must not capture
+        // the context.
+        let name = jsFile ?? "script"
+        context.exceptionHandler = { _, exception in
+            let message = exception.description
+            if message != "Error: Sequence stopped" {
+                print("⚠️ JS error in \(name): \(message)")
+            }
+        }
+
         // --- delay(ms)
         // delay() and updatePixels() throw once the sequence is stopped, so a script
         // with an endless loop still ends when another sequence is selected.
