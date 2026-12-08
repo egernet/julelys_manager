@@ -176,6 +176,28 @@ struct JulelysManager: ParsableCommand {
                         return (false, error.localizedDescription)
                     }
                 },
+                deleteSequence: { name in
+                    // Only custom sequences live in storage; built-ins ship with the app.
+                    guard CustomSequenceStorage.getCode(name: name) != nil else {
+                        return (false, "Sequence '\(name)' is built in or does not exist; only custom sequences can be deleted")
+                    }
+                    do {
+                        try CustomSequenceStorage.delete(name: name)
+                    } catch {
+                        return (false, error.localizedDescription)
+                    }
+                    sequences.removeAll { $0.info.name == name }
+
+                    if activeSequences.contains(where: { $0.info.name == name }) {
+                        activeSequences.removeAll { $0.info.name == name }
+                        controller.update(activeSequences.map { $0.sequence })
+                        CustomSequenceStorage.saveActiveSequences(activeSequences.map { $0.info.name })
+                        fputs("🔄 Removed '\(name)' from the active sequences\n", stderr)
+                    }
+
+                    fputs("🗑️ Deleted sequence '\(name)'\n", stderr)
+                    return (true, nil)
+                },
                 getStatus: {
                     StatusResponse(
                         isRunning: true,
@@ -249,6 +271,7 @@ struct JulelysManager: ParsableCommand {
         runSequences: @escaping ([String]) -> Void = { _ in },
         createSequence: @escaping (String, String, String) -> (success: Bool, error: String?) = { _, _, _ in (false, "Not supported") },
         updateSequence: @escaping (String, String?, String) -> (success: Bool, error: String?) = { _, _, _ in (false, "Not supported") },
+        deleteSequence: @escaping (String) -> (success: Bool, error: String?) = { _ in (false, "Not supported") },
         getStatus: @escaping () -> StatusResponse,
         previewSequence: @escaping (String) -> PreviewResponse = { name in PreviewResponse.failure(sequenceName: name, error: "Not supported") }
     ) async {
@@ -310,6 +333,19 @@ struct JulelysManager: ParsableCommand {
 
                     if result.success {
                         return CreateSequenceResponse(status: "updated", sequenceName: name)
+                    } else {
+                        return CreateSequenceResponse(status: "error", error: result.error)
+                    }
+
+                case .deleteSequence:
+                    guard let name = inquiry.sequenceName else {
+                        return CreateSequenceResponse(status: "error", error: "Missing required field: sequenceName")
+                    }
+
+                    let result = deleteSequence(name)
+
+                    if result.success {
+                        return CreateSequenceResponse(status: "deleted", sequenceName: name)
                     } else {
                         return CreateSequenceResponse(status: "error", error: result.error)
                     }
@@ -573,6 +609,26 @@ enum CustomSequenceStorage {
 
                 return
             }
+        }
+
+        throw StorageError.sequenceNotFound(name)
+    }
+
+    static func delete(name: String) throws {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)) ?? []
+
+        for metadataURL in files where metadataURL.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: metadataURL),
+                  let metadata = try? JSONDecoder().decode(CustomSequenceMetadata.self, from: data),
+                  metadata.name == name else { continue }
+
+            let jsFileURL = directoryURL.appendingPathComponent(metadata.jsFileName)
+            if fm.fileExists(atPath: jsFileURL.path) {
+                try fm.removeItem(at: jsFileURL)
+            }
+            try fm.removeItem(at: metadataURL)
+            return
         }
 
         throw StorageError.sequenceNotFound(name)

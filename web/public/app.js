@@ -103,6 +103,7 @@ $("open").addEventListener("change", async (e) => {
     // Built-ins cannot be overwritten, so suggest a name for the copy.
     $("name").value = seq.isCustom ? seq.name : `${seq.name} (min version)`;
     state.savedName = seq.isCustom ? seq.name : null;
+    updateDeleteButton();
     $("description").value = seq.description || "";
     state.autoName = false;
     addMessage("assistant", seq.isCustom
@@ -437,6 +438,7 @@ async function deploy(mode, playlist, { saveAs = false } = {}) {
     });
     const saved = result.name;
     state.savedName = saved;
+    updateDeleteButton();
     const renamed = result.renamed ? ` Navnet var taget, så den er gemt som “${saved}”; den gamle er urørt.` : "";
     if (playlist) {
       const lists = await loadPlaylists();
@@ -460,6 +462,29 @@ async function deploy(mode, playlist, { saveAs = false } = {}) {
     $("save").disabled = $("saveAs").disabled = $("deployOnly").disabled = $("deployAdd").disabled = $("deployPlaylist").disabled = !state.code;
   }
 }
+
+/** Only a custom sequence that is open (or was saved here) can be deleted. */
+function updateDeleteButton() {
+  $("deleteSeq").disabled = !state.savedName;
+  $("deleteSeq").title = state.savedName ? `Slet “${state.savedName}”` : "Åbn en af dine egne sekvenser for at slette den";
+}
+
+$("deleteSeq").addEventListener("click", async () => {
+  const name = state.savedName;
+  if (!name) return;
+  if (!confirm(`Slet “${name}”? Den fjernes også fra rotationen og playlisterne, og det kan ikke fortrydes.`)) return;
+  try {
+    await api("/api/sequences/delete", { name });
+    state.savedName = null;
+    updateDeleteButton();
+    $("deployNote").textContent = `“${name}” er slettet. Koden står stadig her, så den kan gemmes igen.`;
+    refreshSequences();
+    loadPlaylists();
+    refreshStatus();
+  } catch (err) {
+    $("deployNote").textContent = `Kunne ikke slette: ${err.message}`;
+  }
+});
 
 $("save").addEventListener("click", () => deploy("save"));
 $("saveAs").addEventListener("click", () => {

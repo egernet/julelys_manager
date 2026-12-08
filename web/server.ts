@@ -303,6 +303,25 @@ async function savePlaylist(body: Json): Promise<Json> {
   return { ok: true, playlists: lists };
 }
 
+/**
+ * Deletes a custom sequence on the manager (built-ins are refused there) and
+ * takes it out of the playlists. The manager also drops it from the rotation.
+ */
+async function deleteSequence(body: Json): Promise<Json> {
+  const name = String(body.name ?? "").trim();
+  if (!name) throw new Error("Navnet mangler");
+  const result = await manager({ cmd: "deleteSequence", sequenceName: name });
+  if (result.status !== "deleted") {
+    const builtIn = /built in or does not exist/.test(String(result.error));
+    throw new Error(builtIn ? `“${name}” er indbygget eller findes ikke; kun egne sekvenser kan slettes` : String(result.error ?? "Kunne ikke slette"));
+  }
+  const lists = await loadPlaylists();
+  if (lists.some((p) => p.sequences.includes(name))) {
+    await storePlaylists(lists.map((p) => ({ ...p, sequences: p.sequences.filter((n) => n !== name) })));
+  }
+  return { ok: true, name };
+}
+
 async function deletePlaylist(body: Json): Promise<Json> {
   const name = String(body.name ?? "");
   const lists = (await loadPlaylists()).filter((p) => p.name !== name);
@@ -410,6 +429,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/deploy") {
       return sendJson(res, 200, await deploy(await readBody(req)));
+    }
+    if (req.method === "POST" && url.pathname === "/api/sequences/delete") {
+      return sendJson(res, 200, await deleteSequence(await readBody(req)));
     }
     if (req.method === "GET" && url.pathname === "/api/playlists") {
       return sendJson(res, 200, { playlists: await loadPlaylists() });

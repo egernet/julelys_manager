@@ -9,6 +9,7 @@ public struct RequestCommand: Codable {
         case turnOff
         case createSequence
         case updateSequence
+        case deleteSequence
         case getSequenceCode
         case previewSequence
     }
