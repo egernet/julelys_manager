@@ -45,6 +45,9 @@ struct JulelysManager: ParsableCommand {
     @Option(help: "Seconds each sequence runs when several are active, used by --mode stream")
     var slotSeconds: Double = 60
 
+    @Option(help: "SPI device, used by --mode real (/dev/spidev0.0 on a Raspberry Pi, /dev/spidev1.1 on the Orange Pi)")
+    var spiPath: String = "/dev/spidev1.1"
+
     @Option(help: "Matrix width")
     var matrixWidth: Int = 8
 
@@ -79,7 +82,8 @@ struct JulelysManager: ParsableCommand {
             controller = SPIBasedLedController(
                 sequences: activeSequences.map { $0.sequence },
                 matrixWidth: matrixWidth,
-                matrixHeight: matrixHeight
+                matrixHeight: matrixHeight,
+                spiPath: spiPath
             )
         case .app:
             controller = WindowController(
