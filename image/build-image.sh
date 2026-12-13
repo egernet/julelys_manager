@@ -30,7 +30,7 @@
 #   IMG_HOSTNAME=julelys
 #   IMG_TZ=Europe/Copenhagen
 #   IMG_SSH_PUBKEY=path|string   admin key for root (key-only SSH). Required.
-#   WIFI_SSID= WIFI_PSK=         preseed a NetworkManager WiFi connection
+#   WIFI_SSID= WIFI_PSK=         preseed WiFi (netplan, wlan0)
 #   LOG=path                     log file (default ~/julelys-image-build.log)
 #   WIFI_ENV=path                file with WIFI_SSID/WIFI_PSK (default ~/julelys-wifi.env)
 #   WIFI_COUNTRY=DK              WiFi regulatory domain
@@ -267,7 +267,10 @@ in_chroot "$MNT" bash -euo pipefail -c '
   cd /opt/julelys/web
   npm ci --omit=dev --no-audit --no-fund
   npm cache clean --force
-  chown -R root:root /opt/julelys'
+  chown -R root:root /opt/julelys
+  # The services run as julelys: everything must be world readable, whatever
+  # umask the build ran with (it came out 600 and no sequence loaded).
+  chmod -R a+rX /opt/julelys /opt/node'
 
 log "Baking services and config"
 cp -r "$HERE/rootfs/." "$MNT/"
@@ -315,25 +318,28 @@ in_chroot "$MNT" passwd -l root >/dev/null
 
 if [ -n "$WIFI_SSID" ]; then
   log "Preseeding WiFi"
-  NMDIR="$MNT/etc/NetworkManager/system-connections"
-  mkdir -p "$NMDIR"
-  cat > "$NMDIR/julelys-wifi.nmconnection" <<NM
-[connection]
-id=julelys-wifi
-type=wifi
-autoconnect=true
-[wifi]
-mode=infrastructure
-ssid=${WIFI_SSID}
-[wifi-security]
-key-mgmt=wpa-psk
-psk=${WIFI_PSK}
-[ipv4]
-method=auto
-[ipv6]
-method=auto
-NM
-  chmod 600 "$NMDIR/julelys-wifi.nmconnection"
+  # Armbian minimal has no NetworkManager: netplan renders to systemd-networkd
+  # and wpa_supplicant, so the WiFi goes in a netplan file next to Armbian's
+  # wired one. YAML single quotes: a ' inside is written ''.
+  yq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
+  NETPLAN="$MNT/etc/netplan/20-julelys-wifi.yaml"
+  mkdir -p "$MNT/etc/netplan"
+  umask 077
+  cat > "$NETPLAN" <<NP
+network:
+  version: 2
+  renderer: networkd
+  wifis:
+    wlan0:
+      dhcp4: true
+      dhcp6: true
+      regulatory-domain: $(yq "$WIFI_COUNTRY")
+      access-points:
+        $(yq "$WIFI_SSID"):
+          password: $(yq "$WIFI_PSK")
+NP
+  umask 022
+  chmod 600 "$NETPLAN"
 else
   warn "no WIFI_SSID: the image only comes up on wired LAN."
 fi
