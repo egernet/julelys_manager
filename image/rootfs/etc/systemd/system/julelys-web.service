@@ -1,0 +1,16 @@
+[Unit]
+Description=Julelys web page (sequence editor, chat, preview)
+After=network-online.target julelys.service
+Wants=network-online.target
+
+[Service]
+User=julelys
+WorkingDirectory=/opt/julelys/web
+Environment=JULELYS_WEB_PORT=8080
+EnvironmentFile=-/etc/julelys/web.env
+ExecStart=/opt/node/bin/node server.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

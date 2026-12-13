@@ -1,0 +1,17 @@
+[Unit]
+Description=Julelys manager (JS sequences to the HAT over SPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=julelys
+WorkingDirectory=/home/julelys
+EnvironmentFile=/etc/default/julelys
+ExecStart=/opt/julelys/JulelysManager $JULELYS_ARGS
+# Always: earlyoom stops it with SIGTERM, which exits cleanly
+Restart=always
+RestartSec=5
+AmbientCapabilities=CAP_SYS_NICE
+
+[Install]
+WantedBy=multi-user.target

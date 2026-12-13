@@ -1,0 +1,3 @@
+# Let the julelys user drive the HAT: SPI frames, EN/BOOT/data lines.
+SUBSYSTEM=="spidev", GROUP="spi", MODE="0660"
+SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
