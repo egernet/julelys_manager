@@ -26,8 +26,7 @@ The image also has:
 
 ## How it is built
 
-The script uses image injection, the same approach as
-`today-kiosk/image/build-image.sh`. It starts from a stock Armbian image
+The script uses image injection: no OS rebuild. It starts from a stock Armbian image
 (`rpi4b/Trixie_current_minimal`), loop-mounts it, and changes it in an arm64
 chroot through qemu-user binfmt.
 
@@ -44,13 +43,13 @@ The julelys_manager checkout the script sits in is what gets built.
 
 ## Build server
 
-The build runs on the same build machine as Today: `build@<build-server>`, x86
+The build runs on a build server (`<user>@<build-server>`): x86
 Ubuntu with `qemu-user-binfmt`. Ping is blocked there; use SSH.
 
 ```bash
 # from the Mac: send the source (rsynced, so uncommitted changes get built too)
 rsync -az --delete --exclude .build --exclude .swiftpm --exclude web/node_modules \
-  --exclude image/dist julelys_manager/ build@<build-server>:julelys_manager/
+  --exclude image/dist julelys_manager/ <user>@<build-server>:julelys_manager/
 
 # on the build server, once: the WiFi, kept out of the sudo command line
 # (sudo logs that line to /var/log/auth.log). The admin key is ~/julelys-admin.pub.
@@ -66,7 +65,7 @@ cd ~/julelys_manager/image && sudo ./build-image.sh
 The result is `dist/julelys-rpi4-<git describe>.img.xz` with a `.sha256` file.
 
 If the build server's clock has drifted, `apt` in the chroot rejects every
-signature. Set the clock first (see Today's notes).
+signature. Set the clock first.
 
 ## Flashing
 

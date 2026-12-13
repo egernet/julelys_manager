@@ -6,7 +6,7 @@
 # the web page on :8080, both as systemd services, with SPI/UART on, WiFi
 # preseeded and an admin SSH key. Flash the result to an SD card and power on.
 #
-# Same approach as today-kiosk/image/build-image.sh: no OS rebuild. The image
+# Image injection: no OS rebuild. The image
 # is loop-mounted and changed in an arm64 chroot (qemu-user binfmt).
 #
 # The manager is compiled in a separate arm64 "builder" image (the same base
