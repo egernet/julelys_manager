@@ -99,7 +99,7 @@ VERSION="$(git -C "$SRC" describe --always --dirty 2>/dev/null || date +%Y%m%d)"
 OUTPUT="${OUTPUT:-$HERE/dist/julelys-rpi4-$VERSION.img}"
 
 missing=
-for t in losetup growpart e2fsck resize2fs wget xz chroot rsync fstrim file; do
+for t in losetup growpart e2fsck resize2fs tune2fs findmnt wget xz chroot rsync fstrim file; do
   command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
 done
 [ -z "$missing" ] || die "missing tools:$missing (see README.md)"
@@ -293,6 +293,14 @@ for tok in $IMG_CMDLINE_EXTRA "cfg80211.ieee80211_regdom=$WIFI_COUNTRY"; do
   sed -i "1s/\$/ $tok/" "$CMD"
 done
 sed -i -E 's/  +/ /g; s/^ //' "$CMD"
+
+# The box loses power without a shutdown. Armbian mounts the rootfs with
+# data=writeback and commit=120 (and holds dirty data 120 s, see
+# rootfs/etc/sysctl.d/99-zzz-julelys-writeback.conf), so a new sequence came
+# back after a power cut with its name and size but full of zeros. Use ordered
+# data and the default 5 s commit instead.
+tune2fs -o journal_data_ordered "$(findmnt -no SOURCE "$MNT")" >/dev/null
+sed -i -E 's/,commit=[0-9]+//' "$MNT/etc/fstab"
 
 # Headless: skip Armbian's first-login wizard (it still grows the rootfs).
 rm -f "$MNT/root/.not_logged_in_yet"
