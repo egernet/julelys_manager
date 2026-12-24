@@ -2,6 +2,8 @@ import Foundation
 import SwiftJS
 
 final class JSSequence: SequenceType {
+    private static let virtualMachine = JSVirtualMachine()
+
     var delegate: SequenceDelegate?
     let matrixHeight: Int
     let matrixWidth: Int
@@ -43,7 +45,10 @@ final class JSSequence: SequenceType {
             code = try? String(contentsOfFile: filePath, encoding: .utf8)
         }
 
-        let context = JSContext()
+        // All scripts share one VM. A new VM per run leaked its GC timers (one
+        // timerfd each on Linux): after a few days the manager hit the 1024
+        // open files limit and could no longer read or save sequences.
+        let context = JSContext(virtualMachine: Self.virtualMachine)
         self.ctx = context
 
         // Without a handler SwiftJS keeps the last exception in `context.exception`,
