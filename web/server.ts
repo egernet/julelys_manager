@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { connect } from "node:net";
 import { createSocket } from "node:dgram";
 import { readFile, writeFile, mkdir, rename, stat, unlink } from "node:fs/promises";
-import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { join, extname, normalize } from "node:path";
 import { homedir } from "node:os";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -433,10 +433,10 @@ async function hashCode(code: string): Promise<string> {
   return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64")}$${key.toString("base64")}`;
 }
 
-async function checkCode(code: string): Promise<boolean> {
+async function checkCode(code: string, file = ADMIN_FILE): Promise<boolean> {
   let stored: string;
   try {
-    stored = (await readFile(ADMIN_FILE, "utf8")).trim();
+    stored = (await readFile(file, "utf8")).trim();
   } catch {
     return false;
   }
@@ -520,17 +520,139 @@ async function setToken(req: IncomingMessage, res: ServerResponse): Promise<void
   return sendJson(res, 200, { ok: true, ...(await tokenStatus()) });
 }
 
-/** `node server.ts --set-admin-code`: reads the new code from stdin (run over SSH). */
-async function setAdminCodeFromStdin(): Promise<void> {
+/**
+ * `node server.ts --set-admin-code` / `--set-login-code`: reads the new code
+ * from stdin (run over SSH). A new login code logs every device out.
+ */
+async function setCodeFromStdin(file: string, what: string): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
   const code = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
   if (code.length < 8) {
-    console.error("The admin code must be at least 8 characters.");
+    console.error(`The ${what} must be at least 8 characters.`);
     process.exit(1);
   }
-  await writeSecret(ADMIN_FILE, (await hashCode(code)) + "\n");
-  console.log(`Admin code saved in ${ADMIN_FILE}.`);
+  await writeSecret(file, (await hashCode(code)) + "\n");
+  console.log(`${what[0].toUpperCase()}${what.slice(1)} saved in ${file}.`);
+}
+
+// ------------------------------------------------------------------ login ---
+//
+// The whole page needs the family code (set over SSH with --set-login-code).
+// Until one is set the page stays locked. A login is a random session id in an
+// HttpOnly, SameSite=Strict cookie; only its hash is kept, in SESSIONS_FILE, so
+// a restart keeps devices logged in. Every session belongs to one version of
+// the code: setting a new code logs everyone out.
+
+const LOGIN_FILE = join(STATE_DIR, "login-code");
+const SESSIONS_FILE = join(STATE_DIR, "login-sessions.json");
+const COOKIE = "julelys_session";
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const NO_LOGIN = process.env.JULELYS_WEB_NO_LOGIN === "1";   // local development only
+
+type Session = { expires: number; code: string };
+let loginSessions: Record<string, Session> | undefined;
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Identifies the current login code, so sessions from an older code stop working. */
+async function loginCodeId(): Promise<string | undefined> {
+  try {
+    return sha256((await readFile(LOGIN_FILE, "utf8")).trim()).slice(0, 16);
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadSessions(): Promise<Record<string, Session>> {
+  if (!loginSessions) {
+    try {
+      loginSessions = JSON.parse(await readFile(SESSIONS_FILE, "utf8"));
+    } catch {
+      loginSessions = {};
+    }
+  }
+  return loginSessions!;
+}
+
+async function saveSessions(): Promise<void> {
+  const now = Date.now();
+  const all = await loadSessions();
+  for (const [id, s] of Object.entries(all)) if (s.expires < now) delete all[id];
+  await writeSecret(SESSIONS_FILE, JSON.stringify(all));
+}
+
+function cookieValue(req: IncomingMessage): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === COOKIE) return rest.join("=");
+  }
+  return undefined;
+}
+
+async function loggedIn(req: IncomingMessage): Promise<boolean> {
+  if (NO_LOGIN) return true;
+  const value = cookieValue(req);
+  if (!value) return false;
+  const session = (await loadSessions())[sha256(value)];
+  if (!session || session.expires < Date.now()) return false;
+  return session.code === (await loginCodeId());
+}
+
+// Wrong codes: 5 from one address lock that address, 20 in all lock the form,
+// both for 15 minutes. A failure older than that is forgotten.
+const loginFailures = new Map<string, number[]>();
+
+function lockedFor(ip: string): number {
+  const now = Date.now();
+  const mine = (loginFailures.get(ip) ?? []).filter((t) => now - t < LOCK_MS);
+  const all = [...loginFailures.values()].flat().filter((t) => now - t < LOCK_MS);
+  if (mine.length >= MAX_FAILURES) return Math.min(...mine) + LOCK_MS - now;
+  if (all.length >= 4 * MAX_FAILURES) return Math.min(...all) + LOCK_MS - now;
+  return 0;
+}
+
+async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: "Afvist" });
+  const ip = req.socket.remoteAddress ?? "?";
+  const wait = lockedFor(ip);
+  if (wait > 0) {
+    return sendJson(res, 429, { error: `For mange forkerte koder. Prøv igen om ${Math.ceil(wait / 60000)} min.` });
+  }
+  const codeId = await loginCodeId();
+  if (!codeId) return sendJson(res, 403, { error: "Der er ikke sat en kode til siden endnu. Den sættes over SSH." });
+
+  const body = await readBody(req, 1024);
+  const code = typeof body.code === "string" ? body.code : "";
+  if (!code || !(await checkCode(code, LOGIN_FILE))) {
+    loginFailures.set(ip, [...(loginFailures.get(ip) ?? []), Date.now()]);
+    console.warn(`⚠️ Wrong login code from ${ip}`);
+    return sendJson(res, 403, { error: "Forkert kode" });
+  }
+  loginFailures.delete(ip);
+
+  const id = randomBytes(32).toString("base64url");
+  (await loadSessions())[sha256(id)] = { expires: Date.now() + SESSION_MS, code: codeId };
+  await saveSessions();
+  console.log(`🔓 Login from ${ip}`);
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Set-Cookie": `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`,
+  });
+  res.end(JSON.stringify({ ok: true }));
+}
+
+async function logout(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const value = cookieValue(req);
+  if (value) {
+    delete (await loadSessions())[sha256(value)];
+    await saveSessions();
+  }
+  res.writeHead(200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`,
+  });
+  res.end(JSON.stringify({ ok: true }));
 }
 
 // ------------------------------------------------------------------- http ---
@@ -580,6 +702,16 @@ async function serveStatic(res: ServerResponse, path: string): Promise<void> {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   try {
+    if (req.method === "GET" && url.pathname === "/login") return await serveStatic(res, "/login.html");
+    if (req.method === "POST" && url.pathname === "/api/login") return await login(req, res);
+    if (req.method === "POST" && url.pathname === "/api/logout") return await logout(req, res);
+    // Everything else needs a login. POSTs must also come from the page itself.
+    if (!(await loggedIn(req))) {
+      if (url.pathname.startsWith("/api/")) return sendJson(res, 401, { error: "Log ind først", login: true });
+      res.writeHead(302, { Location: "/login" });
+      return res.end();
+    }
+    if (req.method === "POST" && !sameOrigin(req)) return sendJson(res, 403, { error: "Afvist" });
     if (req.method === "GET" && url.pathname === "/api/admin/token") {
       return sendJson(res, 200, await tokenStatus());
     }
@@ -646,10 +778,15 @@ const server = createServer(async (req, res) => {
 });
 
 if (process.argv.includes("--set-admin-code")) {
-  await setAdminCodeFromStdin();
+  await setCodeFromStdin(ADMIN_FILE, "admin code");
+  process.exit(0);
+}
+if (process.argv.includes("--set-login-code")) {
+  await setCodeFromStdin(LOGIN_FILE, "login code");
   process.exit(0);
 }
 
 server.listen(PORT, () => {
   console.log(`🎄 Julelys web på http://0.0.0.0:${PORT} (model ${MODEL}, socket ${SOCKET})`);
+  if (NO_LOGIN) console.warn("⚠️ JULELYS_WEB_NO_LOGIN=1: the page is open to everyone on the network");
 });

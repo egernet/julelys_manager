@@ -28,6 +28,10 @@ async function api(path, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (res.status === 401) {
+    location.replace("/login");
+    throw new Error("Log ind først");
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -655,6 +659,10 @@ $("openToken").addEventListener("click", async () => {
   $("tokenNote").textContent = "";
   await showTokenStatus();
   $("tokenDialog").showModal();
+});
+$("logout").addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  location.replace("/login");
 });
 $("tokenClose").addEventListener("click", () => $("tokenDialog").close());
 $("tokenDialog").addEventListener("close", clearTokenForm);

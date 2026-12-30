@@ -283,7 +283,7 @@ cp -r "$HERE/rootfs/." "$MNT/"
 chown 0:0 "$MNT/etc/julelys/web.env"
 in_chroot "$MNT" bash -euo pipefail -c '
   chown root:julelys-web /etc/julelys/web.env; chmod 640 /etc/julelys/web.env
-  chmod 755 /usr/local/sbin/julelys-admin-code
+  chmod 755 /usr/local/sbin/julelys-admin-code /usr/local/sbin/julelys-login-code
   systemctl enable julelys.service julelys-web.service earlyoom.service'
 
 # SPI (the HAT) and the UART (flashing the ESP32 from the Pi); the serial

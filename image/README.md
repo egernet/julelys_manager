@@ -15,6 +15,20 @@ privileges). Neither user can use sudo. Both restart on any exit, including when
 `earlyoom` stops the manager under memory pressure. Data (custom sequences,
 active list, playlists) is in `/home/julelys/Julelys/`.
 
+### Login
+
+The whole page needs a family code; until one is set the page stays locked.
+Set it over SSH (a new code logs every device out):
+
+```bash
+ssh -t root@julelys.local julelys-login-code
+```
+
+A login lasts 30 days per device (HttpOnly, SameSite=Strict cookie; only a
+hash of the session id is stored). Five wrong codes from one address lock that
+address for 15 minutes, twenty in all lock the form. For local development
+without a code, run the server with `JULELYS_WEB_NO_LOGIN=1`.
+
 ### Claude token
 
 The token is set on the web page (key button) and guarded by an admin code.
