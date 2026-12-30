@@ -7,7 +7,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { createSocket } from "node:dgram";
-import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, stat, unlink } from "node:fs/promises";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { join, extname, normalize } from "node:path";
 import { homedir } from "node:os";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -18,8 +19,14 @@ const MODEL = process.env.JULELYS_MODEL ?? "claude-sonnet-5-5";
 const PUBLIC_DIR = join(import.meta.dirname, "public");
 // The board's address: JULELYS_BOARD_HOST, else the --host the manager service streams to.
 const BOARD_PORT = 2412;
+// The manager's data (sequences, playlists). On the Pi the web page runs as its
+// own user and reaches the manager's directory through JULELYS_DATA_DIR.
+const DATA_DIR = process.env.JULELYS_DATA_DIR ?? join(homedir(), "Julelys");
+// The web page's own state: Claude sessions, the Claude token and the admin code
+// hash. On the Pi only the web page's user can read this directory.
+const STATE_DIR = process.env.JULELYS_WEB_STATE_DIR ?? DATA_DIR;
 // Claude sessions are stored per working directory, so keep them out of the way.
-const SESSION_DIR = join(homedir(), "Julelys", "web-sessions");
+const SESSION_DIR = join(STATE_DIR, "web-sessions");
 
 // ------------------------------------------------------------------ board ---
 
@@ -166,7 +173,7 @@ async function chat(res: ServerResponse, body: Json): Promise<void> {
         cwd: SESSION_DIR,
         resume,
         abortController: abort,
-        env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: "julelys-web/1.0" },
+        env: await claudeEnv(),
       },
     })) {
       if (msg.type === "stream_event") {
@@ -263,7 +270,7 @@ async function deploy(body: Json): Promise<Json> {
 // --------------------------------------------------------------- playlists ---
 
 type Playlist = { name: string; sequences: string[] };
-const PLAYLIST_FILE = join(homedir(), "Julelys", "web-playlists.json");
+const PLAYLIST_FILE = join(DATA_DIR, "web-playlists.json");
 
 async function loadPlaylists(): Promise<Playlist[]> {
   try {
@@ -280,7 +287,7 @@ async function loadPlaylists(): Promise<Playlist[]> {
 }
 
 async function storePlaylists(lists: Playlist[]): Promise<void> {
-  await mkdir(join(homedir(), "Julelys"), { recursive: true });
+  await mkdir(DATA_DIR, { recursive: true });
   // Write to a temporary file first so a crash never leaves half a file.
   const tmp = PLAYLIST_FILE + ".tmp";
   await writeFile(tmp, JSON.stringify(lists, null, 2));
@@ -345,7 +352,7 @@ async function playPlaylist(body: Json): Promise<Json> {
 
 /** The all-black sequence. It never belongs in a rotation. */
 const OFF = "Sluk";
-const BEFORE_OFF_FILE = join(homedir(), "Julelys", "web-before-off.json");
+const BEFORE_OFF_FILE = join(DATA_DIR, "web-before-off.json");
 
 async function activeSequences(): Promise<string[]> {
   const status = await manager({ cmd: "getStatus" });
@@ -377,6 +384,155 @@ async function power(on: boolean): Promise<Json> {
   return { ok: true, active: [OFF] };
 }
 
+// ------------------------------------------------------------------ admin ---
+//
+// The Claude token can be replaced from the page, guarded by an admin code that
+// is only ever set over SSH (`--set-admin-code`). The token is write-only: no
+// request returns it or any part of it, and it is never logged.
+
+const TOKEN_FILE = join(STATE_DIR, "claude-token");
+const ADMIN_FILE = join(STATE_DIR, "admin-code");
+const TOKEN_PATTERN = /^sk-ant-oat01-[A-Za-z0-9_-]{40,400}$/;
+const MAX_FAILURES = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+let failures = 0;
+let lockedUntil = 0;
+
+/** The token from the token file, else from the environment (older setups). */
+async function claudeToken(): Promise<string | undefined> {
+  try {
+    const token = (await readFile(TOKEN_FILE, "utf8")).trim();
+    if (token) return token;
+  } catch { /* no file yet */ }
+  return process.env.CLAUDE_CODE_OAUTH_TOKEN || undefined;
+}
+
+async function claudeEnv(): Promise<Record<string, string>> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  const token = await claudeToken();
+  if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = "julelys-web/1.0";
+  return env;
+}
+
+function scrypt(password: string, salt: Buffer, length: number, options: ScryptOptions): Promise<Buffer> {
+  return new Promise((resolve, reject) =>
+    scryptCb(password, salt, length, options, (err, key) => (err ? reject(err) : resolve(key))));
+}
+
+const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+async function hashCode(code: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await scrypt(code, salt, 32, SCRYPT);
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64")}$${key.toString("base64")}`;
+}
+
+async function checkCode(code: string): Promise<boolean> {
+  let stored: string;
+  try {
+    stored = (await readFile(ADMIN_FILE, "utf8")).trim();
+  } catch {
+    return false;
+  }
+  const [kind, n, r, p, salt, key] = stored.split("$");
+  if (kind !== "scrypt" || !salt || !key) return false;
+  const expected = Buffer.from(key, "base64");
+  const actual = await scrypt(code, Buffer.from(salt, "base64"), expected.length,
+    { N: Number(n), r: Number(r), p: Number(p), maxmem: SCRYPT.maxmem });
+  return timingSafeEqual(actual, expected);
+}
+
+/** Writes a secret file readable only by this user, replacing it atomically. */
+async function writeSecret(file: string, content: string): Promise<void> {
+  await mkdir(STATE_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmp, content, { mode: 0o600, flag: "wx" });
+    await rename(tmp, file);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+async function exists(file: string): Promise<boolean> {
+  return stat(file).then(() => true, () => false);
+}
+
+async function tokenStatus(): Promise<Json> {
+  const fromFile = await stat(TOKEN_FILE).catch(() => undefined);
+  return {
+    adminCodeSet: await exists(ADMIN_FILE),
+    tokenSet: Boolean(fromFile) || Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN),
+    updatedAt: fromFile?.mtime.toISOString(),
+  };
+}
+
+/** Only accept the form from the page itself, not from another site in the same browser. */
+function sameOrigin(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+async function setToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: "Afvist" });
+  const now = Date.now();
+  if (now < lockedUntil) {
+    const minutes = Math.ceil((lockedUntil - now) / 60000);
+    return sendJson(res, 429, { error: `For mange forkerte koder. Prøv igen om ${minutes} min.` });
+  }
+  if (!(await exists(ADMIN_FILE))) {
+    return sendJson(res, 403, { error: "Der er ikke sat en admin-kode. Den sættes over SSH." });
+  }
+  const body = await readBody(req, 4096);
+  const code = typeof body.code === "string" ? body.code : "";
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+
+  if (!code || !(await checkCode(code))) {
+    failures += 1;
+    console.warn(`⚠️ Wrong admin code for the Claude token (${failures}/${MAX_FAILURES}) from ${req.socket.remoteAddress}`);
+    if (failures >= MAX_FAILURES) {
+      failures = 0;
+      lockedUntil = Date.now() + LOCK_MS;
+      console.warn("⚠️ Token form locked for 15 minutes");
+    }
+    return sendJson(res, 403, { error: "Forkert admin-kode" });
+  }
+  failures = 0;
+
+  if (!TOKEN_PATTERN.test(token)) {
+    return sendJson(res, 400, { error: "Det ligner ikke et token fra `claude setup-token` (sk-ant-oat01-…)" });
+  }
+  await writeSecret(TOKEN_FILE, token + "\n");
+  sessions.clear();
+  console.log(`🔑 Claude token replaced from ${req.socket.remoteAddress}`);
+  return sendJson(res, 200, { ok: true, ...(await tokenStatus()) });
+}
+
+/** `node server.ts --set-admin-code`: reads the new code from stdin (run over SSH). */
+async function setAdminCodeFromStdin(): Promise<void> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  const code = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+  if (code.length < 8) {
+    console.error("The admin code must be at least 8 characters.");
+    process.exit(1);
+  }
+  await writeSecret(ADMIN_FILE, (await hashCode(code)) + "\n");
+  console.log(`Admin code saved in ${ADMIN_FILE}.`);
+}
+
 // ------------------------------------------------------------------- http ---
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -395,12 +551,12 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-async function readBody(req: IncomingMessage): Promise<Json> {
+async function readBody(req: IncomingMessage, limit = 1 << 20): Promise<Json> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1 << 20) throw new Error("For stor forespørgsel");
+    if (size > limit) throw new Error("For stor forespørgsel");
     chunks.push(chunk);
   }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
@@ -424,6 +580,12 @@ async function serveStatic(res: ServerResponse, path: string): Promise<void> {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   try {
+    if (req.method === "GET" && url.pathname === "/api/admin/token") {
+      return sendJson(res, 200, await tokenStatus());
+    }
+    if (req.method === "POST" && url.pathname === "/api/admin/token") {
+      return await setToken(req, res);
+    }
     if (req.method === "POST" && url.pathname === "/api/chat") {
       return await chat(res, await readBody(req));
     }
@@ -482,6 +644,11 @@ const server = createServer(async (req, res) => {
     else res.end();
   }
 });
+
+if (process.argv.includes("--set-admin-code")) {
+  await setAdminCodeFromStdin();
+  process.exit(0);
+}
 
 server.listen(PORT, () => {
   console.log(`🎄 Julelys web på http://0.0.0.0:${PORT} (model ${MODEL}, socket ${SOCKET})`);

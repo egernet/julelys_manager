@@ -163,6 +163,7 @@
       </select>
       <button id="openPlaylists">Playlister</button>
       <button id="off">Sluk træet</button>
+      <button id="openToken" title="Skift Claude-token" aria-label="Skift Claude-token">🔑</button>
     </div>
   </header>
 
@@ -245,6 +246,25 @@
     <div id="plList"></div>
     <div class="pl-empty">Hver sekvens kører i manageren slot-tid (standard 60 sekunder), så skifter træet til den næste.</div>
   </div>
+</dialog>
+<dialog class="playlists token" id="tokenDialog">
+  <form id="tokenForm" autocomplete="off">
+    <div class="pl-head">
+      <h2>Claude-token</h2>
+      <button type="button" id="tokenClose" aria-label="Luk">✕</button>
+    </div>
+    <div class="pl-body">
+      <div class="pl-empty" id="tokenStatus">Henter status…</div>
+      <p class="pl-empty">Lav et nyt token på en computer med <code>claude setup-token</code>, og indsæt det her.
+        Tokenet kan kun skrives, aldrig læses: siden viser det ikke igen.</p>
+      <input id="tokenValue" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" spellcheck="false">
+      <input id="tokenCode" type="password" placeholder="Admin-kode" autocomplete="off">
+      <div class="row" style="display:flex; gap:8px; flex-wrap:wrap">
+        <button class="primary" id="tokenSave" type="submit">Gem token</button>
+      </div>
+      <div class="pl-note" id="tokenNote"></div>
+    </div>
+  </form>
 </dialog>
 <script src="app.js"></script>
 </body>

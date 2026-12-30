@@ -630,6 +630,50 @@ $("openPlaylists").addEventListener("click", async () => {
   $("playlists").showModal();
 });
 
+// ------------------------------------------------------------------ token ---
+
+async function showTokenStatus() {
+  try {
+    const t = await api("/api/admin/token");
+    const when = t.updatedAt ? ` (skiftet ${new Date(t.updatedAt).toLocaleString("da-DK")})` : "";
+    $("tokenStatus").textContent = !t.adminCodeSet
+      ? "Der er ingen admin-kode endnu. Den sættes over SSH, før tokenet kan skiftes her."
+      : t.tokenSet ? `Der er et token${when}.` : "Der er intet token: chatten virker ikke.";
+    $("tokenSave").disabled = !t.adminCodeSet;
+  } catch (err) {
+    $("tokenStatus").textContent = err.message;
+  }
+}
+
+function clearTokenForm() {
+  $("tokenValue").value = "";
+  $("tokenCode").value = "";
+}
+
+$("openToken").addEventListener("click", async () => {
+  clearTokenForm();
+  $("tokenNote").textContent = "";
+  await showTokenStatus();
+  $("tokenDialog").showModal();
+});
+$("tokenClose").addEventListener("click", () => $("tokenDialog").close());
+$("tokenDialog").addEventListener("close", clearTokenForm);
+$("tokenForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("tokenSave").disabled = true;
+  $("tokenNote").textContent = "Gemmer…";
+  try {
+    await api("/api/admin/token", { token: $("tokenValue").value, code: $("tokenCode").value });
+    clearTokenForm();
+    $("tokenNote").textContent = "Tokenet er gemt. Chatten bruger det fra næste besked.";
+  } catch (err) {
+    $("tokenCode").value = "";
+    $("tokenNote").textContent = err.message;
+  } finally {
+    await showTokenStatus();
+  }
+});
+
 refreshStatus();
 refreshSequences();
 loadPlaylists();
