@@ -1,0 +1,19 @@
+#!/bin/bash
+# Show the HAT board's latest status report, as read from the UART by
+# julelys-board-monitor. -f follows the monitor's log (restarts, SPI trouble).
+set -euo pipefail
+if [ "${1:-}" = "-f" ]; then exec journalctl -u julelys-board-monitor -f -o short-iso; fi
+F=/run/julelys-board/status.json
+[ -s "$F" ] || { echo "No status yet (is julelys-board-monitor running? firmware without WiFi?)" >&2; exit 1; }
+python3 - "$F" <<'PY'
+import json, sys, time
+s = json.load(open(sys.argv[1]))
+age = int(time.time()) - s.pop("receivedAt", 0)
+up = s.get("uptime", 0)
+print(f"version   {s.get('version')}")
+print(f"report    {age} s old" + ("  (stale: board silent?)" if age > 15 else ""))
+print(f"uptime    {up // 86400} d {up % 86400 // 3600} h {up % 3600 // 60} min  (last reset: {s.get('reset')})")
+print(f"spi       {s.get('fps')} fps, {s.get('frames')} frames, {s.get('ignored')} ignored, {s.get('errors')} errors")
+print(f"idle      {'yes (rain animation, no frames)' if s.get('idle') else 'no'}")
+print(f"heap      {s.get('heap')} bytes free, lowest {s.get('minHeap')}")
+PY

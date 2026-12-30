@@ -13,7 +13,8 @@
 #
 # Header pins: 29 (GPIO5) holds CHIP_EN low, 31 (GPIO6) holds GPIO9 low for
 # the ROM bootloader, 8/10 are UART0. The manager is stopped while the board
-# is in the bootloader and started again afterwards.
+# is in the bootloader and started again afterwards, and so is the status
+# monitor (julelys-board-monitor), which reads the same UART.
 set -euo pipefail
 
 PORT=${JULELYS_BOARD_PORT:-/dev/serial0}
@@ -46,6 +47,8 @@ reset_board() {
 }
 
 manager_was_active=0
+monitor_was_active=0
+start_monitor() { [ "$monitor_was_active" = 1 ] && systemctl start julelys-board-monitor || true; }
 finish() {
   local rc=$?
   release
@@ -53,10 +56,16 @@ finish() {
     reset_board 0
     systemctl start julelys || true
   fi
+  start_monitor
   exit $rc
 }
 
 enter_bootloader() {
+  # The status monitor reads the same UART as esptool.
+  if systemctl is-active --quiet julelys-board-monitor; then
+    monitor_was_active=1
+    systemctl stop julelys-board-monitor
+  fi
   if systemctl is-active --quiet julelys; then
     manager_was_active=1
     systemctl stop julelys
@@ -91,6 +100,7 @@ case "${1:-}" in
     trap - EXIT
     release
     [ "$manager_was_active_now" = 1 ] && systemctl start julelys
+    start_monitor
     echo "Flashed and restarted the board"
     ;;
   reset)

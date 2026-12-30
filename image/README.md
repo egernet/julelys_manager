@@ -64,6 +64,22 @@ stay. The manager is stopped while the board is in the bootloader. Set
 `JULELYS_BOARD_BAUD=460800` to go faster than the default 115200. If a flash
 goes wrong, the board can still be flashed over its own USB-C.
 
+### Board status
+
+Without WiFi the board reports over the UART instead: every 5 seconds one
+`JLST {...}` line with version, SPI fps and frame count, ignored transfers,
+errors, whether the idle animation runs, heap, uptime and the last reset
+reason. `julelys-board-monitor` (a systemd service with no network and a
+dynamic user) reads it into `/run/julelys-board/status.json` and logs
+restarts, SPI trouble and a silent board to the journal.
+
+```bash
+ssh root@julelys.local julelys-board-status       # latest report
+ssh root@julelys.local julelys-board-status -f    # follow the log
+```
+
+`julelys-flash-board` stops the monitor while it uses the UART.
+
 The image also has:
 
 - SPI and the UART enabled, so the Pi can drive and flash the ESP32. The serial

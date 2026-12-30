@@ -1,0 +1,34 @@
+[Unit]
+Description=Julelys HAT board status (UART)
+After=dev-serial0.device
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/julelys/board-monitor.py
+DynamicUser=yes
+SupplementaryGroups=dialout
+RuntimeDirectory=julelys-board
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
