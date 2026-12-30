@@ -1,0 +1,105 @@
+#!/bin/bash
+# Flash the Julelys board that sits on this Pi as a HAT, over UART.
+#
+#   julelys-flash-board chip-id             # read the chip, change nothing
+#   julelys-flash-board backup <file>       # read the whole 4 MB flash
+#   julelys-flash-board flash <build-dir>   # write a firmware build
+#   julelys-flash-board reset               # restart the board
+#
+# <build-dir> is an ESP-IDF build directory, or a copy of it holding
+# flash_args and the files it names (bootloader, partition table, app and
+# ota_data_initial). Only those regions are written, so the nvs and storage
+# partitions are kept.
+#
+# Header pins: 29 (GPIO5) holds CHIP_EN low, 31 (GPIO6) holds GPIO9 low for
+# the ROM bootloader, 8/10 are UART0. The manager is stopped while the board
+# is in the bootloader and started again afterwards.
+set -euo pipefail
+
+PORT=${JULELYS_BOARD_PORT:-/dev/serial0}
+BAUD=${JULELYS_BOARD_BAUD:-115200}
+PIN_EN=5
+PIN_BOOT=6
+
+die() { echo "julelys-flash-board: $*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "run as root"
+command -v esptool >/dev/null || die "esptool is not installed (apt install esptool)"
+command -v pinctrl >/dev/null || die "pinctrl is not installed"
+[ -e "$PORT" ] || die "$PORT is missing (enable_uart=1 in config.txt?)"
+
+exec 9>/run/julelys-flash-board.lock
+flock -n 9 || die "another flash is running"
+
+# Release both pins: inputs with pull-ups, as the board expects at rest.
+release() { pinctrl set $PIN_BOOT ip pu; pinctrl set $PIN_EN ip pu; }
+
+# Pulse CHIP_EN. With boot=1 GPIO9 is held low across the reset, so the
+# chip starts in the ROM bootloader.
+reset_board() {
+  local boot=${1:-0}
+  if [ "$boot" = 1 ]; then pinctrl set $PIN_BOOT op dl; else pinctrl set $PIN_BOOT ip pu; fi
+  pinctrl set $PIN_EN op dl
+  sleep 0.1
+  pinctrl set $PIN_EN ip pu
+  sleep 0.3
+  pinctrl set $PIN_BOOT ip pu
+}
+
+manager_was_active=0
+finish() {
+  local rc=$?
+  release
+  if [ "$manager_was_active" = 1 ]; then
+    reset_board 0
+    systemctl start julelys || true
+  fi
+  exit $rc
+}
+
+enter_bootloader() {
+  if systemctl is-active --quiet julelys; then
+    manager_was_active=1
+    systemctl stop julelys
+  fi
+  trap finish EXIT
+  reset_board 1
+}
+
+esp() { esptool --chip esp32c3 --port "$PORT" --baud "$BAUD" --before no_reset --after no_reset "$@"; }
+
+case "${1:-}" in
+  chip-id)
+    enter_bootloader
+    esp chip_id
+    ;;
+  backup)
+    out=${2:?usage: julelys-flash-board backup <file>}
+    [ ! -e "$out" ] || die "$out exists"
+    enter_bootloader
+    esp read_flash 0 0x400000 "$out"
+    echo "Saved the whole flash to $out"
+    ;;
+  flash)
+    dir=${2:?usage: julelys-flash-board flash <build-dir>}
+    [ -f "$dir/flash_args" ] || die "$dir/flash_args is missing"
+    grep -q 'ota_data_initial.bin' "$dir/flash_args" || die "$dir/flash_args does not reset otadata"
+    enter_bootloader
+    (cd "$dir" && esp write_flash @flash_args)
+    reset_board 0
+    manager_was_active_now=$manager_was_active
+    manager_was_active=0   # reset done above
+    trap - EXIT
+    release
+    [ "$manager_was_active_now" = 1 ] && systemctl start julelys
+    echo "Flashed and restarted the board"
+    ;;
+  reset)
+    reset_board 0
+    release
+    echo "Board restarted"
+    ;;
+  *)
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

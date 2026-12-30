@@ -44,6 +44,26 @@ the admin code, into the form. The token is write-only: it is stored in
 or API returns it. Five wrong codes lock the form for 15 minutes; the admin
 code itself can only be changed over SSH.
 
+### Updating the board
+
+On a HAT the board's firmware is built without WiFi (`sdkconfig.defaults.v4-hat`
+in `julelys_esp32`), so nothing on the network can reach it. The Pi flashes it
+over the header instead: pin 29 resets it, pin 31 holds it in the ROM
+bootloader, and esptool writes over the UART.
+
+```bash
+ssh root@julelys.local julelys-flash-board chip-id          # read only
+ssh root@julelys.local julelys-flash-board backup /root/board.bin
+scp -r build_v4_hat/{flash_args,julelys.bin,ota_data_initial.bin,bootloader,partition_table} \
+    root@julelys.local:/root/fw/
+ssh root@julelys.local julelys-flash-board flash /root/fw
+```
+
+Only the regions in `flash_args` are written, so the nvs and storage partitions
+stay. The manager is stopped while the board is in the bootloader. Set
+`JULELYS_BOARD_BAUD=460800` to go faster than the default 115200. If a flash
+goes wrong, the board can still be flashed over its own USB-C.
+
 The image also has:
 
 - SPI and the UART enabled, so the Pi can drive and flash the ESP32. The serial

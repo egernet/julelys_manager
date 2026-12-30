@@ -243,7 +243,7 @@ mount_image "$IMG" "$MNT"
 log "Installing runtime packages"
 in_chroot "$MNT" bash -euo pipefail -c '
   apt-get update -y
-  apt-get install -y --no-install-recommends ca-certificates libjavascriptcoregtk-4.1-0 earlyoom avahi-daemon
+  apt-get install -y --no-install-recommends ca-certificates libjavascriptcoregtk-4.1-0 earlyoom avahi-daemon esptool
   apt-get clean
   rm -rf /var/lib/apt/lists/*
   getent group spi  >/dev/null || groupadd -r spi
@@ -283,7 +283,7 @@ cp -r "$HERE/rootfs/." "$MNT/"
 chown 0:0 "$MNT/etc/julelys/web.env"
 in_chroot "$MNT" bash -euo pipefail -c '
   chown root:julelys-web /etc/julelys/web.env; chmod 640 /etc/julelys/web.env
-  chmod 755 /usr/local/sbin/julelys-admin-code /usr/local/sbin/julelys-login-code
+  chmod 755 /usr/local/sbin/julelys-admin-code /usr/local/sbin/julelys-login-code /usr/local/sbin/julelys-flash-board
   systemctl enable julelys.service julelys-web.service earlyoom.service'
 
 # SPI (the HAT) and the UART (flashing the ESP32 from the Pi); the serial
