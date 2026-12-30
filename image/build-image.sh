@@ -310,6 +310,12 @@ sed -i -E 's/,commit=[0-9]+//' "$MNT/etc/fstab"
 
 # Headless: skip Armbian's first-login wizard (it still grows the rootfs).
 rm -f "$MNT/root/.not_logged_in_yet"
+# Armbian logs root in on the console (tty1, serial) without a password. The
+# Pi sits outdoors, so drop that: root comes in over SSH with the key only.
+rm -f "$MNT/etc/systemd/system/getty@.service.d/override.conf" \
+      "$MNT/etc/systemd/system/serial-getty@.service.d/override.conf"
+rmdir "$MNT/etc/systemd/system/getty@.service.d" \
+      "$MNT/etc/systemd/system/serial-getty@.service.d" 2>/dev/null || true
 echo "$IMG_HOSTNAME" > "$MNT/etc/hostname"
 if grep -q '^127.0.1.1' "$MNT/etc/hosts"; then
   sed -i "s/^127.0.1.1.*/127.0.1.1\t$IMG_HOSTNAME/" "$MNT/etc/hosts"

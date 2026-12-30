@@ -69,7 +69,8 @@ The image also has:
 - SPI and the UART enabled, so the Pi can drive and flash the ESP32. The serial
   console is moved off the UART.
 - WiFi preseeded (`WIFI_SSID`/`WIFI_PSK`) with power save off, plus wired DHCP.
-- Root SSH with the admin key only. There is no password login.
+- Root SSH with the admin key only. There is no password login, and the
+  console does not log root in on its own (Armbian's autologin is removed).
 - Hostname `julelys` and the Europe/Copenhagen time zone.
 - The Swift runtime linked statically into the manager, and Node in `/opt/node`.
   There are no compilers or `-dev` packages on the image.
