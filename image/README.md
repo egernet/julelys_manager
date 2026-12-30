@@ -7,12 +7,28 @@ and the Pi then starts:
 - `julelys.service`: the manager, `--mode real` over SPI (`/dev/spidev0.0`),
   8 x 55. The arguments are in `/etc/default/julelys`.
 - `julelys-web.service`: the web page on **http://julelys.local:8080**. The
-  Claude chat needs a token in `/etc/julelys/web.env`; the rest of the page
-  works without it.
+  Claude chat needs a token; the rest of the page works without it.
 
-Both run as the user `julelys` and restart on any exit, including when
+The manager runs as `julelys`, the web page as its own user `julelys-web`,
+sandboxed by systemd (read-only system, no devices, no other homes, no new
+privileges). Neither user can use sudo. Both restart on any exit, including when
 `earlyoom` stops the manager under memory pressure. Data (custom sequences,
-active list) is in `/home/julelys/Julelys/`.
+active list, playlists) is in `/home/julelys/Julelys/`.
+
+### Claude token
+
+The token is set on the web page (key button) and guarded by an admin code.
+Set the admin code once over SSH:
+
+```bash
+ssh root@julelys.local julelys-admin-code    # use ssh -t for the prompt
+```
+
+Then make a token on any machine with `claude setup-token` and paste it, with
+the admin code, into the form. The token is write-only: it is stored in
+`/var/lib/julelys-web/claude-token` (mode 600, user `julelys-web`) and no page
+or API returns it. Five wrong codes lock the form for 15 minutes; the admin
+code itself can only be changed over SSH.
 
 The image also has:
 

@@ -248,7 +248,12 @@ in_chroot "$MNT" bash -euo pipefail -c '
   rm -rf /var/lib/apt/lists/*
   getent group spi  >/dev/null || groupadd -r spi
   getent group gpio >/dev/null || groupadd -r gpio
-  id julelys >/dev/null 2>&1 || useradd -m -s /bin/bash -G spi,gpio,dialout julelys'
+  id julelys >/dev/null 2>&1 || useradd -m -s /bin/bash -G spi,gpio,dialout julelys
+  # The web page runs as its own system user, kept apart from the manager.
+  id julelys-web >/dev/null 2>&1 || useradd -r -M -d /var/lib/julelys-web -s /usr/sbin/nologin julelys-web
+  # Must exist before julelys-web starts: it is bind mounted into the web page.
+  # 777 like the manager makes it (it runs with umask 0).
+  install -d -o julelys -g julelys -m 777 /home/julelys/Julelys'
 
 log "Installing the manager"
 mkdir -p "$MNT/opt/julelys"
@@ -277,7 +282,8 @@ cp -r "$HERE/rootfs/." "$MNT/"
 [ -n "$JULELYS_ARGS" ] && sed -i "s#^JULELYS_ARGS=.*#JULELYS_ARGS=\"$JULELYS_ARGS\"#" "$MNT/etc/default/julelys"
 chown 0:0 "$MNT/etc/julelys/web.env"
 in_chroot "$MNT" bash -euo pipefail -c '
-  chown root:julelys /etc/julelys/web.env; chmod 640 /etc/julelys/web.env
+  chown root:julelys-web /etc/julelys/web.env; chmod 640 /etc/julelys/web.env
+  chmod 755 /usr/local/sbin/julelys-admin-code
   systemctl enable julelys.service julelys-web.service earlyoom.service'
 
 # SPI (the HAT) and the UART (flashing the ESP32 from the Pi); the serial

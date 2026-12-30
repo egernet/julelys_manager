@@ -1,0 +1,12 @@
+#!/bin/bash
+# Sets the admin code that guards the Claude token form on the web page.
+# Run as root over SSH. Only a scrypt hash is stored, in /var/lib/julelys-web.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "Run as root." >&2; exit 1; }
+read -rsp "New admin code (at least 8 characters): " a; echo
+read -rsp "Again: " b; echo
+[ "$a" = "$b" ] || { echo "The codes differ." >&2; exit 1; }
+install -d -m 700 -o julelys-web -g julelys-web /var/lib/julelys-web
+printf '%s\n' "$a" | runuser -u julelys-web -- env \
+  JULELYS_WEB_STATE_DIR=/var/lib/julelys-web HOME=/var/lib/julelys-web \
+  /opt/node/bin/node /opt/julelys/web/server.ts --set-admin-code

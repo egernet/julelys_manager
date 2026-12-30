@@ -4,13 +4,52 @@ After=network-online.target julelys.service
 Wants=network-online.target
 
 [Service]
-User=julelys
+# Its own user, not julelys and never in sudo. It reaches the manager through
+# the socket in /tmp and the manager's data through the bind mount below (the
+# rest of /home is hidden); the
+# Claude token and the admin code hash live in /var/lib/julelys-web (0700),
+# which the manager cannot read.
+User=julelys-web
+Group=julelys-web
 WorkingDirectory=/opt/julelys/web
 Environment=JULELYS_WEB_PORT=8080
+Environment=JULELYS_DATA_DIR=/home/julelys/Julelys
+Environment=JULELYS_WEB_STATE_DIR=/var/lib/julelys-web
+Environment=HOME=/var/lib/julelys-web
+# /tmp is read-only here (only the manager's socket is used there); Claude Code
+# keeps its temporary files in the web page's own state directory instead.
+Environment=TMPDIR=/var/lib/julelys-web/tmp
+Environment=CLAUDE_CODE_TMPDIR=/var/lib/julelys-web/tmp
 EnvironmentFile=-/etc/julelys/web.env
+StateDirectory=julelys-web julelys-web/tmp
+StateDirectoryMode=0700
+UMask=0077
 ExecStart=/opt/node/bin/node server.ts
 Restart=always
 RestartSec=5
+
+# Silo: read-only system, no other homes, no devices, no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/julelys/Julelys
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
 
 [Install]
 WantedBy=multi-user.target
